@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="KeepCut">
+  <defs>
+    <pattern id="grid" width="8" height="8" patternUnits="userSpaceOnUse">
+      <path d="M8 0H0V8" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="64" height="64" rx="12" fill="#1f6b52"/>
+  <rect width="64" height="64" rx="12" fill="url(#grid)"/>
+  <rect x="14" y="18" width="28" height="34" rx="3" fill="#f3efe4" transform="rotate(-8 28 35)"/>
+  <path d="M40 16l10 10-18 18-4-4 12-12-4-4z" fill="#f0d24a" stroke="#14110f" stroke-width="1.5" stroke-linejoin="round"/>
+  <circle cx="46" cy="18" r="3.2" fill="#f3efe4" stroke="#14110f" stroke-width="1.5"/>
+  <path d="M22 44h16" stroke="#164f3c" stroke-width="2" stroke-linecap="round"/>
+</svg>
