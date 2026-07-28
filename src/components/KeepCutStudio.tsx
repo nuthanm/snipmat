@@ -13,6 +13,7 @@ import {
 function mapProgressToStep(key: string, current: number, total: number): number {
   const ratio = total > 0 ? current / total : 0;
   const k = key.toLowerCase();
+  if (k.includes("prepare")) return 0;
   if (k.includes("fetch") || k.includes("download") || k.includes("model")) {
     return ratio < 0.9 ? 1 : 2;
   }
@@ -28,6 +29,7 @@ function mapProgressToStep(key: string, current: number, total: number): number 
 
 function progressCopy(key: string, percent: number): string {
   const k = key.toLowerCase();
+  if (k.includes("prepare")) return "Preparing photo…";
   if (k.includes("fetch") || k.includes("download") || k.includes("model")) {
     return percent < 40 ? "Loading cut model…" : "Model ready on device…";
   }
@@ -37,6 +39,11 @@ function progressCopy(key: string, percent: number): string {
   if (k.includes("purify")) return "Cleaning edges for a pure cutout…";
   if (k.includes("done")) return "Cut complete.";
   return "Snipping on this device…";
+}
+
+function isMobileViewport(): boolean {
+  if (typeof window === "undefined") return false;
+  return window.matchMedia("(max-width: 820px)").matches;
 }
 
 export function KeepCutStudio() {
@@ -55,6 +62,7 @@ export function KeepCutStudio() {
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const openingPicker = useRef(false);
 
   useEffect(() => {
     setYear(String(new Date().getFullYear()));
@@ -63,8 +71,40 @@ export function KeepCutStudio() {
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 3400);
+    const ms = isMobileViewport() ? 2200 : 3400;
+    toastTimer.current = setTimeout(() => setToast(null), ms);
   }, []);
+
+  // Survive unhandled async failures (onnx / wasm) as toasts instead of tab crashes
+  useEffect(() => {
+    const onRejection = (event: PromiseRejectionEvent) => {
+      const reason = event.reason;
+      const msg =
+        reason instanceof Error
+          ? reason.message
+          : typeof reason === "string"
+            ? reason
+            : "";
+      const processingRelated =
+        /decod|format|mime|onnx|wasm|memory|allocation|imgly|background/i.test(
+          msg,
+        ) || /Error/.test(String(reason?.name ?? ""));
+      if (!processingRelated) return;
+      event.preventDefault();
+      console.error(reason);
+      showToast(
+        /decod|format|mime/i.test(msg)
+          ? "This image format can't be read. Try JPG or PNG."
+          : (msg || "Something went wrong. Try a smaller JPG or PNG.").slice(
+              0,
+              160,
+            ),
+      );
+      setBusy(false);
+    };
+    window.addEventListener("unhandledrejection", onRejection);
+    return () => window.removeEventListener("unhandledrejection", onRejection);
+  }, [showToast]);
 
   useEffect(() => {
     return () => {
@@ -74,9 +114,10 @@ export function KeepCutStudio() {
     };
   }, [previewUrl, resultUrl]);
 
-  const clearFile = () => {
+  const clearAll = () => {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     if (resultUrl) URL.revokeObjectURL(resultUrl);
+    setConsent(false);
     setFile(null);
     setPreviewUrl(null);
     setResultUrl(null);
@@ -86,34 +127,61 @@ export function KeepCutStudio() {
     setStepIndex(0);
     setProgressPercent(0);
     setProgressLabel("");
+    setDragOver(false);
     if (fileInputRef.current) fileInputRef.current.value = "";
-    showToast("Cleared.");
+    showToast("Cleared. Accept consent to upload again.");
   };
 
   const acceptFile = async (next: File | undefined | null) => {
+    try {
+      if (!consent) {
+        showToast("Accept consent below first.");
+        return;
+      }
+      if (!next) return;
+
+      const check = await validateImageFile(next);
+      if (!check.ok) {
+        showToast(check.message);
+        if (fileInputRef.current) fileInputRef.current.value = "";
+        return;
+      }
+
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      if (resultUrl) URL.revokeObjectURL(resultUrl);
+      const url = URL.createObjectURL(next);
+      setFile(next);
+      setPreviewUrl(url);
+      setResultUrl(null);
+      setResultBlob(null);
+      setMeta({ w: check.width, h: check.height });
+      showToast(
+        `Photo ready · ${check.width}×${check.height}. Hit snip to cut.`,
+      );
+    } catch (err) {
+      console.error(err);
+      showToast(
+        err instanceof Error
+          ? err.message
+          : "This image format can't be read. Try JPG or PNG.",
+      );
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  };
+
+  const openPicker = () => {
+    if (busy) return;
     if (!consent) {
       showToast("Accept consent below first.");
       return;
     }
-    if (!next) return;
-
-    const check = await validateImageFile(next);
-    if (!check.ok) {
-      showToast(check.message);
-      return;
-    }
-
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    if (resultUrl) URL.revokeObjectURL(resultUrl);
-    const url = URL.createObjectURL(next);
-    setFile(next);
-    setPreviewUrl(url);
-    setResultUrl(null);
-    setResultBlob(null);
-    setMeta({ w: check.width, h: check.height });
-    showToast(
-      `Photo ready · ${check.width}×${check.height}. Hit snip to cut.`,
-    );
+    // Guard against label/input double-open loops on some mobile browsers
+    if (openingPicker.current) return;
+    openingPicker.current = true;
+    fileInputRef.current?.click();
+    window.setTimeout(() => {
+      openingPicker.current = false;
+    }, 800);
   };
 
   const snip = async () => {
@@ -149,13 +217,13 @@ export function KeepCutStudio() {
       setStepIndex(4);
       setProgressPercent(100);
       setProgressLabel("Cut complete.");
-      showToast(`Pure PNG cutout · ${width}×${height} (original size).`);
+      showToast(`Pure PNG cutout · ${width}×${height}.`);
     } catch (err) {
       console.error(err);
       showToast(
         err instanceof Error
           ? err.message
-          : "Could not remove background. Try a smaller image.",
+          : "Could not remove background. Try a smaller JPG or PNG.",
       );
     } finally {
       setBusy(false);
@@ -214,13 +282,17 @@ export function KeepCutStudio() {
               <div className="washi a">drop here →</div>
               <div className="washi b">then snip</div>
 
-              <label
+              <div
                 className={`print${locked ? " is-locked" : ""}`}
-                htmlFor="fileInput"
-                onClick={(e) => {
-                  if (locked) {
+                role="button"
+                tabIndex={locked || busy ? -1 : 0}
+                aria-disabled={locked || busy}
+                aria-label="Place photo"
+                onClick={() => openPicker()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
-                    showToast("Accept consent below first.");
+                    openPicker();
                   }
                 }}
               >
@@ -266,14 +338,18 @@ export function KeepCutStudio() {
                       : "awaiting paper"}
                   </span>
                 </div>
-              </label>
+              </div>
               <input
                 id="fileInput"
                 ref={fileInputRef}
+                className="file-input"
                 type="file"
-                accept="image/png,image/jpeg,image/webp"
+                accept="image/png,image/jpeg,image/jpg,image/webp,.png,.jpg,.jpeg,.webp"
                 disabled={locked || busy}
-                onChange={(e) => void acceptFile(e.target.files?.[0])}
+                onChange={(e) => {
+                  const picked = e.target.files?.[0];
+                  void acceptFile(picked);
+                }}
               />
             </div>
 
@@ -310,7 +386,7 @@ export function KeepCutStudio() {
               <button
                 className="btn btn-ghost"
                 type="button"
-                onClick={clearFile}
+                onClick={clearAll}
                 disabled={busy}
               >
                 Clear
@@ -351,7 +427,11 @@ export function KeepCutStudio() {
         </footer>
       </div>
 
-      <div className={`toast${toast ? " show" : ""}`} role="status">
+      <div
+        className={`toast${toast ? " show" : ""}`}
+        role="status"
+        aria-live="polite"
+      >
         {toast}
       </div>
     </>
