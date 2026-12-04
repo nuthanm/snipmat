@@ -10,6 +10,8 @@ import {
   validateImageFile,
 } from "@/lib/remove-bg";
 
+const FLOW = ["Agree", "Place", "Snip", "Save"] as const;
+
 function mapProgressToStep(key: string, current: number, total: number): number {
   const ratio = total > 0 ? current / total : 0;
   const k = key.toLowerCase();
@@ -46,7 +48,7 @@ function isMobileViewport(): boolean {
   return window.matchMedia("(max-width: 820px)").matches;
 }
 
-export function KeepCutStudio() {
+export function SnipmatStudio() {
   const [year, setYear] = useState("2026");
   const [consent, setConsent] = useState(false);
   const [file, setFile] = useState<File | null>(null);
@@ -60,7 +62,9 @@ export function KeepCutStudio() {
   const [progressLabel, setProgressLabel] = useState("");
   const [toast, setToast] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
+  const [nudge, setNudge] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const consentRef = useRef<HTMLInputElement>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const openingPicker = useRef(false);
 
@@ -71,7 +75,7 @@ export function KeepCutStudio() {
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    const ms = isMobileViewport() ? 2200 : 3400;
+    const ms = isMobileViewport() ? 2600 : 3600;
     toastTimer.current = setTimeout(() => setToast(null), ms);
   }, []);
 
@@ -114,6 +118,13 @@ export function KeepCutStudio() {
     };
   }, [previewUrl, resultUrl]);
 
+  const nudgeConsent = () => {
+    consentRef.current?.focus();
+    setNudge(false);
+    // restart the CSS animation on repeat attempts
+    window.setTimeout(() => setNudge(true), 30);
+  };
+
   const clearAll = () => {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     if (resultUrl) URL.revokeObjectURL(resultUrl);
@@ -129,13 +140,14 @@ export function KeepCutStudio() {
     setProgressLabel("");
     setDragOver(false);
     if (fileInputRef.current) fileInputRef.current.value = "";
-    showToast("Cleared. Accept consent to upload again.");
+    showToast("Cleared. Tick consent to place another photo.");
   };
 
   const acceptFile = async (next: File | undefined | null) => {
     try {
       if (!consent) {
-        showToast("Accept consent below first.");
+        nudgeConsent();
+        showToast("Tick the consent box first, then drop your photo.");
         return;
       }
       if (!next) return;
@@ -155,9 +167,7 @@ export function KeepCutStudio() {
       setResultUrl(null);
       setResultBlob(null);
       setMeta({ w: check.width, h: check.height });
-      showToast(
-        `Photo ready · ${check.width}×${check.height}. Hit snip to cut.`,
-      );
+      showToast(`Photo ready · ${check.width}×${check.height}. Hit snip to cut.`);
     } catch (err) {
       console.error(err);
       showToast(
@@ -172,7 +182,8 @@ export function KeepCutStudio() {
   const openPicker = () => {
     if (busy) return;
     if (!consent) {
-      showToast("Accept consent below first.");
+      nudgeConsent();
+      showToast("Tick the consent box first. The photo slot unlocks right after.");
       return;
     }
     // Guard against label/input double-open loops on some mobile browsers
@@ -186,11 +197,12 @@ export function KeepCutStudio() {
 
   const snip = async () => {
     if (!consent) {
+      nudgeConsent();
       showToast("Please accept upload consent first.");
       return;
     }
     if (!file) {
-      showToast("Place a photo on the print first.");
+      showToast("Place a photo first.");
       return;
     }
 
@@ -198,7 +210,11 @@ export function KeepCutStudio() {
     setStepIndex(0);
     setProgressPercent(2);
     setProgressLabel("Starting on-device cut…");
-    showToast("Watch the left panel — cutting stays in this browser.");
+    if (isMobileViewport()) {
+      document
+        .getElementById("stage")
+        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
 
     try {
       const { blob, width, height } = await removeBackgroundLocal(file, {
@@ -217,7 +233,7 @@ export function KeepCutStudio() {
       setStepIndex(4);
       setProgressPercent(100);
       setProgressLabel("Cut complete.");
-      showToast(`Pure PNG cutout · ${width}×${height}.`);
+      showToast(`Clean PNG cutout · ${width}×${height}. Ready to download.`);
     } catch (err) {
       console.error(err);
       showToast(
@@ -234,7 +250,7 @@ export function KeepCutStudio() {
     if (!resultBlob) return;
     const a = document.createElement("a");
     a.href = resultUrl || URL.createObjectURL(resultBlob);
-    const base = (file?.name || "keepcut").replace(/\.[^.]+$/, "");
+    const base = (file?.name || "snipmat").replace(/\.[^.]+$/, "");
     const size = meta ? `-${meta.w}x${meta.h}` : "";
     a.download = `${base}${size}-cutout.png`;
     a.click();
@@ -243,6 +259,12 @@ export function KeepCutStudio() {
   const locked = !consent;
   const canSnip = consent && !!file && !busy;
   const maxMb = Math.round(PROCESS_LIMITS.maxBytes / (1024 * 1024));
+  const flowStep = !consent ? 0 : !file ? 1 : !resultBlob ? 2 : 3;
+  const washiText = locked
+    ? "tick the box first ↑"
+    : previewUrl
+      ? "tap to swap"
+      : "drop or tap";
 
   return (
     <>
@@ -251,8 +273,22 @@ export function KeepCutStudio() {
 
       <div className="app">
         <header className="top">
-          <div className="badge">KeepCut</div>
+          <h1 className="badge">
+            Snipmat
+            <span className="sr-only"> — private, on-device background removal</span>
+          </h1>
           <div className="top-note">cut on your table · nothing mailed</div>
+          <div className="privacy-pill">
+            <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden>
+              <path
+                d="M4.5 7V5a3.5 3.5 0 0 1 7 0v2M3.5 7h9v7h-9z"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+              />
+            </svg>
+            Runs 100% in your browser
+          </div>
         </header>
 
         <main className="main">
@@ -266,28 +302,76 @@ export function KeepCutStudio() {
             onStepChange={setStepIndex}
           />
 
-          <section className="panel" aria-label="Upload photo">
+          <section className="panel panel-upload" aria-labelledby="upload-title">
             <div className="panel-head">
-              <h2>Your photo</h2>
-              <span className="chip">Local</span>
+              <h2 id="upload-title">Your photo</h2>
+              <span className="chip">Never uploaded</span>
             </div>
 
-            <p className="upload-lede">
-              Watch the process on the left.{" "}
-              <strong>Drop a photo here</strong> when you’re ready — it stays in
-              this browser.
-            </p>
+            <ol className="flow" aria-label="Progress">
+              {FLOW.map((label, i) => (
+                <li
+                  key={label}
+                  className={i < flowStep ? "done" : i === flowStep ? "now" : undefined}
+                  aria-current={i === flowStep ? "step" : undefined}
+                >
+                  <span className="flow-num" aria-hidden>
+                    {i < flowStep ? "✓" : i + 1}
+                  </span>
+                  {label}
+                </li>
+              ))}
+            </ol>
+
+            <label
+              className={`consent${consent ? " is-on" : ""}${nudge ? " nudge" : ""}`}
+              onAnimationEnd={() => setNudge(false)}
+            >
+              <input
+                ref={consentRef}
+                type="checkbox"
+                checked={consent}
+                disabled={busy}
+                onChange={(e) => {
+                  setConsent(e.target.checked);
+                  showToast(
+                    e.target.checked
+                      ? "Unlocked. Drop or tap to place a photo."
+                      : "Upload locked until you consent.",
+                  );
+                }}
+              />
+              <span>
+                Process my image <strong>on this device only</strong>. I agree to
+                the{" "}
+                <Link href="/privacy" target="_blank">
+                  Privacy Policy
+                </Link>{" "}
+                and{" "}
+                <Link href="/terms" target="_blank">
+                  Terms
+                </Link>
+                .
+              </span>
+            </label>
 
             <div className="print-wrap">
-              <div className="washi a">drop here →</div>
-              <div className="washi b">then snip</div>
+              <div className={`washi a${locked ? " is-locked" : ""}`} aria-hidden>
+                {washiText}
+              </div>
 
               <div
-                className={`print${locked ? " is-locked" : ""}`}
+                className={`print${locked ? " is-locked" : ""}${dragOver ? " is-over" : ""}`}
                 role="button"
-                tabIndex={locked || busy ? -1 : 0}
+                tabIndex={busy ? -1 : 0}
                 aria-disabled={locked || busy}
-                aria-label="Place photo"
+                aria-label={
+                  locked
+                    ? "Place photo (locked until you tick the consent box)"
+                    : previewUrl
+                      ? "Replace photo"
+                      : "Place photo"
+                }
                 onClick={() => openPicker()}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
@@ -300,11 +384,11 @@ export function KeepCutStudio() {
                   className={`well${previewUrl ? " has-file" : ""}${dragOver ? " dragover" : ""}`}
                   onDragEnter={(e) => {
                     e.preventDefault();
-                    if (consent) setDragOver(true);
+                    setDragOver(true);
                   }}
                   onDragOver={(e) => {
                     e.preventDefault();
-                    if (consent) setDragOver(true);
+                    setDragOver(true);
                   }}
                   onDragLeave={(e) => {
                     e.preventDefault();
@@ -317,21 +401,46 @@ export function KeepCutStudio() {
                   }}
                 >
                   <div className="idle">
-                    <h3>Place photo</h3>
+                    <span className="idle-icon" aria-hidden>
+                      {locked ? (
+                        <svg viewBox="0 0 24 24" width="28" height="28">
+                          <path
+                            d="M7 11V8a5 5 0 0 1 10 0v3M5 11h14v10H5z"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                          />
+                        </svg>
+                      ) : (
+                        <svg viewBox="0 0 24 24" width="28" height="28">
+                          <path
+                            d="M12 16V4m0 0-5 5m5-5 5 5M4 15v5h16v-5"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        </svg>
+                      )}
+                    </span>
+                    <h3>{locked ? "Locked" : dragOver ? "Let go" : "Place photo"}</h3>
                     <p>
-                      PNG, JPG, or WEBP · max {maxMb} MB · up to{" "}
-                      {PROCESS_LIMITS.maxEdge}px. Accept consent below first.
+                      {locked
+                        ? "Tick the consent box above to unlock."
+                        : "Drop it here or tap to browse."}
+                    </p>
+                    <p className="idle-spec">
+                      PNG · JPG · WEBP · up to {maxMb} MB, {PROCESS_LIMITS.maxEdge}px
                     </p>
                   </div>
                   {previewUrl ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={previewUrl} alt="Selected preview" />
+                    <img src={previewUrl} alt="Selected photo" />
                   ) : null}
                 </div>
                 <div className="meta">
-                  <span>
-                    <b>{file ? file.name.slice(0, 22) : "untitled print"}</b>
-                  </span>
+                  <b title={file?.name}>{file ? file.name : "untitled print"}</b>
                   <span>
                     {file && meta
                       ? `${meta.w}×${meta.h} · ${(file.size / 1024).toFixed(0)} kb`
@@ -344,6 +453,7 @@ export function KeepCutStudio() {
                 ref={fileInputRef}
                 className="file-input"
                 type="file"
+                tabIndex={-1}
                 accept="image/png,image/jpeg,image/jpg,image/webp,.png,.jpg,.jpeg,.webp"
                 disabled={locked || busy}
                 onChange={(e) => {
@@ -353,48 +463,28 @@ export function KeepCutStudio() {
               />
             </div>
 
-            <label className="consent">
-              <input
-                type="checkbox"
-                checked={consent}
-                disabled={busy}
-                onChange={(e) => {
-                  setConsent(e.target.checked);
-                  showToast(
-                    e.target.checked
-                      ? "Consent saved. You can place a photo."
-                      : "Upload locked until you consent.",
-                  );
-                }}
-              />
-              <span>
-                I consent to process this image{" "}
-                <strong>on my device only</strong> for background removal. I
-                agree to the{" "}
-                <Link href="/privacy" target="_blank">
-                  Privacy Policy
-                </Link>{" "}
-                and{" "}
-                <Link href="/terms" target="_blank">
-                  Terms
-                </Link>
-                .
-              </span>
-            </label>
-
             <div className="upload-actions">
               <button
                 className="btn btn-ghost"
                 type="button"
                 onClick={clearAll}
-                disabled={busy}
+                disabled={busy || (!file && !consent)}
               >
                 Clear
               </button>
               {resultBlob ? (
                 <button className="btn btn-cut" type="button" onClick={download}>
+                  <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden>
+                    <path
+                      d="M8 2v8m0 0-3.5-3.5M8 10l3.5-3.5M2.5 13.5h11"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                    />
+                  </svg>
                   Download PNG
-                  {meta ? ` · ${meta.w}×${meta.h}` : ""}
+                  {meta ? <small>{meta.w}×{meta.h}</small> : null}
                 </button>
               ) : (
                 <button
@@ -409,7 +499,14 @@ export function KeepCutStudio() {
                       Snipping {Math.round(progressPercent)}%
                     </span>
                   ) : (
-                    "Snip background"
+                    <>
+                      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden>
+                        <circle cx="4" cy="12.5" r="2" fill="none" stroke="currentColor" strokeWidth="1.6" />
+                        <circle cx="12" cy="12.5" r="2" fill="none" stroke="currentColor" strokeWidth="1.6" />
+                        <path d="M5.3 11 12 2M10.7 11 4 2" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                      </svg>
+                      Snip background
+                    </>
                   )}
                 </button>
               )}
@@ -418,8 +515,17 @@ export function KeepCutStudio() {
         </main>
 
         <footer className="foot">
-          <div>© {year} KeepCut. All rights reserved.</div>
+          <div>
+            © {year} Snipmat · Free &amp; open source (
+            <a href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noreferrer">
+              AGPL-3.0
+            </a>
+            ). Your photos never leave this device.
+          </div>
           <nav aria-label="Legal">
+            <a href="https://github.com/nuthanm/snipmat" target="_blank" rel="noreferrer">
+              Source code
+            </a>
             <Link href="/privacy">Privacy</Link>
             <Link href="/terms">Terms</Link>
             <Link href="/consent">Upload consent</Link>

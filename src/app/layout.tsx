@@ -24,14 +24,14 @@ const caveat = Caveat({
 });
 
 export const metadata: Metadata = {
-  title: "KeepCut — Cut on your table",
+  title: "Snipmat — Cut on your table",
   description:
     "Private, on-device background removal. Your photo never leaves the browser.",
-  applicationName: "KeepCut",
+  applicationName: "Snipmat",
   icons: {
     icon: [
       { url: "/icon.svg", type: "image/svg+xml" },
-      { url: "/keepcut-icon.png", type: "image/png", sizes: "512x512" },
+      { url: "/snipmat-icon.png", type: "image/png", sizes: "512x512" },
     ],
     apple: [{ url: "/apple-icon.png", sizes: "180x180", type: "image/png" }],
   },
@@ -40,7 +40,6 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
   themeColor: "#164f3c",
 };
 

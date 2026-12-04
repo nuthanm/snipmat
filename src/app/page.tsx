@@ -1,5 +1,5 @@
-import { KeepCutStudio } from "@/components/KeepCutStudio";
+import { SnipmatStudio } from "@/components/SnipmatStudio";
 
 export default function HomePage() {
-  return <KeepCutStudio />;
+  return <SnipmatStudio />;
 }

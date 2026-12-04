@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import type { CSSProperties } from "react";
 import gsap from "gsap";
+import { SAMPLE_SCENES } from "./sampleScenes";
 
 export const DEMO_STEPS = [
   { title: "Photo lands", sub: "Image arrives on the table — still local." },
@@ -10,6 +12,15 @@ export const DEMO_STEPS = [
   { title: "Background peels", sub: "Mask applied — background drops away." },
   { title: "Subject remains", sub: "Transparent result. Nothing left this device." },
 ] as const;
+
+const BACKDROPS = [
+  { id: "checker", label: "Transparent" },
+  { id: "white", label: "White" },
+  { id: "ink", label: "Black" },
+  { id: "mat", label: "Green" },
+] as const;
+
+type Backdrop = (typeof BACKDROPS)[number]["id"];
 
 type Props = {
   stepIndex: number;
@@ -33,6 +44,15 @@ export function ProcessStage({
   const rootRef = useRef<HTMLDivElement>(null);
   const tlRef = useRef<gsap.core.Timeline | null>(null);
   const snipTlRef = useRef<gsap.core.Timeline | null>(null);
+  const [split, setSplit] = useState(50);
+  const [backdrop, setBackdrop] = useState<Backdrop>("checker");
+  const [sceneIndex, setSceneIndex] = useState(0);
+  const scene = SAMPLE_SCENES[sceneIndex];
+
+  // Random first scene after mount (keeps server/client markup identical)
+  useEffect(() => {
+    setSceneIndex(Math.floor(Math.random() * SAMPLE_SCENES.length));
+  }, []);
   const onStepChangeRef = useRef(onStepChange);
   onStepChangeRef.current = onStepChange;
 
@@ -74,7 +94,13 @@ export function ProcessStage({
     const tl = gsap.timeline({
       defaults: { ease: "power2.inOut" },
       repeat: -1,
-      repeatDelay: 1.1,
+      repeatDelay: 0.6,
+      // New random sample every loop — never the same one twice in a row
+      onRepeat: () =>
+        setSceneIndex((cur) => {
+          const next = Math.floor(Math.random() * (SAMPLE_SCENES.length - 1));
+          return next >= cur ? next + 1 : next;
+        }),
     });
 
     tl.add(() => setStep(0))
@@ -96,7 +122,7 @@ export function ProcessStage({
       .to(checker, { opacity: 1, duration: 0.4 }, "<0.2")
       .add(() => setStep(4))
       .to(badge, { opacity: 1, y: 0, duration: 0.4 })
-      .to({}, { duration: 0.85 });
+      .to({}, { duration: 1.5 });
 
     tlRef.current = tl;
     return () => {
@@ -175,9 +201,27 @@ export function ProcessStage({
     const badge = root.querySelector<HTMLElement>("#localBadge");
     const checker = root.querySelector<HTMLElement>("#checker");
     const peel = root.querySelector<HTMLElement>("#layerPeel");
-    gsap.to(badge, { opacity: 1, y: 0, duration: 0.35 });
-    gsap.to(checker, { opacity: 1, duration: 0.3 });
-    gsap.set(peel, { opacity: 0, clearProps: "backgroundImage" });
+    if (badge) gsap.to(badge, { opacity: 1, y: 0, duration: 0.35 });
+    if (checker) gsap.to(checker, { opacity: 1, duration: 0.3 });
+    if (peel) gsap.set(peel, { opacity: 0, clearProps: "backgroundImage" });
+
+    // Wipe from original to cutout, then rest at the midpoint
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduce) {
+      setSplit(50);
+      return;
+    }
+    const state = { v: 100 };
+    const tween = gsap.to(state, {
+      v: 50,
+      duration: 1.1,
+      ease: "power3.inOut",
+      delay: 0.15,
+      onUpdate: () => setSplit(Math.round(state.v)),
+    });
+    return () => {
+      tween.kill();
+    };
   }, [resultUrl]);
 
   const step = DEMO_STEPS[stepIndex] ?? DEMO_STEPS[0];
@@ -185,16 +229,23 @@ export function ProcessStage({
   const showResult = Boolean(resultUrl);
 
   return (
-    <section className="panel" aria-label="How the cut works">
+    <section className="panel panel-stage" aria-labelledby="stage-title">
       <div className="panel-head">
-        <h1>How the cut works</h1>
-        <span className="chip">{busy ? "Cutting" : showResult ? "Done" : "On device"}</span>
+        <h2 id="stage-title">{showResult ? "Your cutout" : "How the cut works"}</h2>
+        <span className={`chip${busy ? " chip-live" : ""}`}>
+          {busy ? "Cutting" : showResult ? "Done" : "On device"}
+        </span>
       </div>
 
-      <div className="stage" id="stage" ref={rootRef}>
+      <div
+        className={`stage${showResult ? " has-result" : ""}`}
+        id="stage"
+        ref={rootRef}
+      >
         <div
-          className={`card${showResult ? " has-result" : ""}${busy ? " is-busy" : ""}${showLive ? " has-live" : ""}`}
+          className={`card${busy ? " is-busy" : ""}${showLive ? " has-live" : ""}`}
           id="card"
+          aria-hidden
         >
           <div className="checker" id="checker" />
           {previewUrl ? (
@@ -206,19 +257,57 @@ export function ProcessStage({
               alt=""
             />
           ) : null}
-          {resultUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img className="user-photo on result-photo" src={resultUrl} alt="Cutout result" />
-          ) : null}
-          <div className="layer-bg" id="layerBg" />
-          <div className="layer-peel" id="layerPeel" />
-          <div className="layer-mask" id="layerMask" />
-          <div className="layer-subject" id="layerSubject" />
+          <div className="layer-bg" id="layerBg">
+            {scene.bg(`${scene.id}-a`)}
+          </div>
+          <div className="layer-peel" id="layerPeel">
+            {scene.bg(`${scene.id}-b`)}
+          </div>
+          <div className="layer-mask" id="layerMask">
+            {scene.subject(`${scene.id}-c`)}
+          </div>
+          <div className="layer-subject" id="layerSubject">
+            {scene.subject(`${scene.id}-d`)}
+          </div>
           <div className="layer-scan" id="layerScan" />
         </div>
 
+        {showResult && resultUrl && previewUrl ? (
+          <div
+            className={`compare bd-${backdrop}`}
+            style={{ "--split": `${split}%` } as CSSProperties}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img className="compare-after" src={resultUrl} alt="Cutout result" />
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img className="compare-before" src={previewUrl} alt="" aria-hidden />
+            <div className="compare-handle" aria-hidden>
+              <span />
+            </div>
+            <span className="compare-tag is-left" aria-hidden>Original</span>
+            <span className="compare-tag is-right" aria-hidden>Cutout</span>
+            <input
+              className="compare-range"
+              type="range"
+              min={0}
+              max={100}
+              value={split}
+              onChange={(e) => setSplit(Number(e.target.value))}
+              aria-label="Compare original and cutout"
+              aria-valuetext={`${split}% original`}
+            />
+          </div>
+        ) : null}
+
         {busy ? (
-          <div className="progress-overlay" role="status" aria-live="polite">
+          <div
+            className="progress-overlay"
+            role="progressbar"
+            aria-label="Background removal progress"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(progressPercent)}
+          >
             <div className="progress-ring" aria-hidden>
               <svg viewBox="0 0 48 48">
                 <circle className="track" cx="24" cy="24" r="18" />
@@ -238,19 +327,55 @@ export function ProcessStage({
           </div>
         ) : null}
 
-        <div className="local-badge" id="localBadge">
+        {!previewUrl && !busy ? (
+          <div className="sample-tag" aria-live="off">
+            <span>Sample</span> {scene.label}
+          </div>
+        ) : null}
+
+        <div className="local-badge" id="localBadge" aria-hidden>
           Stays on this device
         </div>
       </div>
 
       <div className="caption">
-        <div className="dots" aria-hidden>
-          {DEMO_STEPS.map((_, i) => (
-            <i key={i} className={i === stepIndex ? "on" : undefined} />
-          ))}
-        </div>
-        <div className="step-title">{step.title}</div>
-        <div className="step-sub">{step.sub}</div>
+        {showResult ? (
+          <div className="backdrops" role="radiogroup" aria-label="Preview backdrop">
+            <span className="backdrops-label">Preview on</span>
+            {BACKDROPS.map((b) => (
+              <button
+                key={b.id}
+                type="button"
+                role="radio"
+                aria-checked={backdrop === b.id}
+                className={`swatch sw-${b.id}`}
+                onClick={() => setBackdrop(b.id)}
+                title={b.label}
+              >
+                <span className="sr-only">{b.label}</span>
+              </button>
+            ))}
+            <span className="backdrops-hint">Drag the handle to compare</span>
+          </div>
+        ) : (
+          <>
+            <ol className="dots" aria-label="Steps">
+              {DEMO_STEPS.map((s, i) => (
+                <li
+                  key={s.title}
+                  className={i === stepIndex ? "on" : i < stepIndex ? "done" : undefined}
+                  aria-current={i === stepIndex ? "step" : undefined}
+                >
+                  <span className="sr-only">{s.title}</span>
+                </li>
+              ))}
+            </ol>
+            <div className="step-title">
+              <span className="step-num">0{stepIndex + 1}</span> {step.title}
+            </div>
+            <div className="step-sub">{step.sub}</div>
+          </>
+        )}
       </div>
     </section>
   );

@@ -1,20 +1,20 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 
-export const metadata: Metadata = { title: "Upload Consent — KeepCut" };
+export const metadata: Metadata = { title: "Upload Consent — Snipmat" };
 
 export default function ConsentPage() {
   return (
     <div className="legal-page">
       <article className="legal-sheet">
-        <div className="badge">KeepCut</div>
+        <div className="badge">Snipmat</div>
         <h1>Upload consent</h1>
         <p className="meta">Required before placing a photo</p>
 
         <div className="callout">
-          By ticking the consent box in the app, you agree that KeepCut may
+          By ticking the consent box in the app, you agree that Snipmat may
           process your selected image <strong>on your device</strong> for
-          background removal. The image is not sent to KeepCut servers.
+          background removal. The image is not sent to Snipmat servers.
         </div>
 
         <h2>You confirm that</h2>
@@ -38,7 +38,7 @@ export default function ConsentPage() {
         </p>
 
         <Link className="legal-back" href="/">
-          ← Back to KeepCut
+          ← Back to Snipmat
         </Link>
       </article>
     </div>

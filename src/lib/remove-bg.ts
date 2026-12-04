@@ -322,12 +322,17 @@ export async function validateImageFile(
 
 /**
  * Harden alpha so the download is a pure cutout (no milky fringe / noise halo).
- * Keeps original pixel dimensions.
+ * When target dimensions are given, the mask is scaled back to them: with
+ * `rescale: false` @imgly returns its square working resolution (1024x1024),
+ * which would otherwise stretch the subject.
  */
-export async function purifyCutoutPng(blob: Blob): Promise<Blob> {
+export async function purifyCutoutPng(
+  blob: Blob,
+  target?: { width: number; height: number },
+): Promise<Blob> {
   const img = await loadImageFromBlob(blob);
-  const w = img.naturalWidth;
-  const h = img.naturalHeight;
+  const w = target?.width || img.naturalWidth;
+  const h = target?.height || img.naturalHeight;
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
@@ -335,7 +340,9 @@ export async function purifyCutoutPng(blob: Blob): Promise<Blob> {
   if (!ctx) return blob;
 
   ctx.clearRect(0, 0, w, h);
-  ctx.drawImage(img, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(img, 0, 0, w, h);
   const imageData = ctx.getImageData(0, 0, w, h);
   const d = imageData.data;
 
@@ -526,7 +533,7 @@ export async function removeBackgroundLocal(
     percent: 98,
   });
 
-  const blob = await purifyCutoutPng(raw);
+  const blob = await purifyCutoutPng(raw, { width: prepW, height: prepH });
   const img = await loadImageFromBlob(blob);
 
   options.onProgress?.({
